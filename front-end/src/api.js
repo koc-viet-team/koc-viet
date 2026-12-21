@@ -15,6 +15,7 @@ export async function api(path, opts = {}) {
   if (!res.ok) {
     const error = new Error(data.error || 'Lỗi máy chủ (' + res.status + ')');
     Object.assign(error, data);
+    error.httpStatus = res.status;
     throw error;
   }
   return data;

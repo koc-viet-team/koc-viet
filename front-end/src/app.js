@@ -13,7 +13,7 @@ import { renderBusiness } from "./business.js";
 import { renderAdmin } from "./admin.js";
 import { renderPartner } from "./partner.js";
 import { renderKocProfile, renderMarketplacePublic } from "./public.js";
-import { parseKocHash, takeBookIntent } from "./book-intent.js";
+import { intentHash, parseKocHash, takeBookIntent } from "./book-intent.js";
 import { LANDING_ROUTES, renderLandingBody } from "./landing/pages.js";
 import { bindLandingEvents } from "./landing/shared.js";
 import { autoAnimate } from "./animations.js";
@@ -337,11 +337,12 @@ async function doLogin() {
         return;
       }
     }
-    // Doanh nghiệp bấm "Đặt booking" ở hồ sơ KOC khi chưa đăng nhập → quay lại form book KOC đó.
+    // Doanh nghiệp bấm xem hồ sơ / "Đặt booking" KOC khi chưa đăng nhập → quay lại đúng hồ sơ
+    // hoặc form book KOC đó.
     if (r.user.role === "business") {
-      const intent = takeBookIntent();
-      if (intent) {
-        goHash("#/find?book=" + intent.id);
+      const target = intentHash(takeBookIntent());
+      if (target) {
+        goHash(target);
         return;
       }
     }

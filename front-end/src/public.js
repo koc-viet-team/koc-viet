@@ -1,7 +1,7 @@
 import { api, post } from './api.js';
 import { money, esc, stars, tierBadge, spinner, empty, pager, toast, modal, closeModal, num, skeletonKocGrid, skeletonStatCards, skeletonTable, avatarUrl } from './ui.js';
 import { state } from './app.js';
-import { parseKocHash, rememberBookIntent } from './book-intent.js';
+import { canViewKocProfile, parseKocHash, rememberBookIntent } from './book-intent.js';
 
 function pubShell(inner) {
   return `<div class="pub-shell-wrap" style="width:100%;min-height:100vh;background:#fff">
@@ -89,7 +89,13 @@ async function loadMp(bookMode, onBook, onView) {
     list.innerHTML = `<div class="grid-fill-260">
       ${r.kocs.map(k => kocCard(k, bookMode)).join('')}</div>` + pager(r.page, r.pages, (p)=>{ mp.page=p; loadMp(bookMode,onBook,onView); });
     list.querySelectorAll('[data-view]').forEach(c => c.addEventListener('click', () => {
-      location.hash = '#/koc/' + c.dataset.view;
+      if (canViewKocProfile(state.user)) {
+        location.hash = '#/koc/' + c.dataset.view;
+        return;
+      }
+      // Khách: nhớ KOC này để đăng nhập xong mở lại đúng hồ sơ.
+      rememberBookIntent(c.dataset.view, '', { kind: 'view' });
+      location.hash = '#/login';
     }));
     list.querySelectorAll('[data-profile]').forEach(button => button.addEventListener('click', () => {
       if (onView) onView(button.dataset.profile);
@@ -101,7 +107,11 @@ async function loadMp(bookMode, onBook, onView) {
 }
 
 function kocCard(k, bookMode) {
-  return `<div class="koc-card" ${bookMode ? '' : `data-view="${k.id}"`}>
+  // Trang Khám phá công khai: doanh nghiệp/admin mở được hồ sơ; khách được mời đăng nhập;
+  // tài khoản KOC/partner chỉ xem thẻ.
+  const canView = canViewKocProfile(state.user);
+  const clickable = bookMode || canView || !state.user;
+  return `<div class="koc-card" ${bookMode || !clickable ? '' : `data-view="${esc(k.id)}"`}>
     <div class="row"><img class="avatar" src="${esc(avatarUrl(k.avatar))}" alt=""><div style="flex:1">
       <div class="between"><strong>${esc(k.name)}</strong>${tierBadge(k.tier)}</div>
       <div class="muted" style="font-size:12px">📍 ${esc(k.province)} · ${num(k.followers)} follower</div>
@@ -110,14 +120,43 @@ function kocCard(k, bookMode) {
     <div class="between"><div>${stars(k.rating)}</div><div class="money">từ ${money(k.minPrice)}</div></div>
     ${bookMode
       ? `<div class="koc-card-actions"><button type="button" class="btn ghost sm" data-profile="${k.id}">Xem hồ sơ</button><button type="button" class="btn primary sm" data-book="${k.id}">Đặt booking</button></div>`
-      : '<button class="btn ghost sm" style="width:100%;margin-top:10px">Xem hồ sơ</button>'}
+      : clickable
+        ? `<button class="btn ghost sm${canView ? '' : ' koc-login-cta'}" style="width:100%;margin-top:10px">${canView ? 'Xem hồ sơ' : 'Đăng nhập để xem hồ sơ'}</button>`
+        : ''}
   </div>`;
 }
 
+function renderKocProfileGate(el, id) {
+  const { ref } = parseKocHash(location.hash);
+  const signedIn = !!state.user;
+  el.innerHTML = pubShell(`<div class="content">
+    <a href="#/explore" class="muted" style="font-size:13px">‹ Về trang khám phá KOC</a>
+    <div class="card" style="margin-top:16px;text-align:center;padding:36px 20px;background:#f8fafc;border:1px solid var(--border);border-radius:18px">
+      <h2 style="margin-bottom:8px;font-size:22px;color:var(--navy)">${signedIn ? 'Hồ sơ KOC chỉ dành cho doanh nghiệp' : 'Đăng nhập để xem hồ sơ KOC'}</h2>
+      <p class="muted" style="margin-bottom:18px;font-size:14px">${signedIn
+        ? 'Tài khoản của bạn không có quyền xem hồ sơ chi tiết của KOC khác.'
+        : 'Hồ sơ chi tiết, bảng giá và đánh giá của KOC chỉ hiển thị cho tài khoản doanh nghiệp đã đăng nhập.'}</p>
+      ${signedIn ? '' : `<div class="row" style="justify-content:center;gap:12px;flex-wrap:wrap">
+        <a href="#/login" data-view-intent class="btn primary" style="min-width:180px">Đăng nhập</a>
+        <a href="/#/dang-ky?role=business" data-view-intent class="btn ghost" style="min-width:200px">Đăng ký Doanh nghiệp</a>
+      </div>`}
+    </div></div>`);
+  el.querySelectorAll('[data-view-intent]').forEach((a) =>
+    a.addEventListener('click', () => rememberBookIntent(id, ref, { kind: 'view' })));
+}
+
 export async function renderKocProfile(el, id) {
+  if (!canViewKocProfile(state.user)) return renderKocProfileGate(el, id);
   el.innerHTML = pubShell(`<div class="content">${skeletonStatCards(2) + skeletonTable(3)}</div>`);
   let r;
-  try { r = await api('/api/koc/' + id); } catch (e) { el.innerHTML = pubShell(empty('⚠️', e.message)); return; }
+  try { r = await api('/api/koc/' + id); } catch (e) {
+    // Phiên đăng nhập hết hạn hoặc không đủ quyền → hiện màn hình mời đăng nhập.
+    if (e.httpStatus === 401 || e.httpStatus === 403) {
+      if (e.httpStatus === 401) state.user = null;
+      return renderKocProfileGate(el, id);
+    }
+    el.innerHTML = pubShell(empty('⚠️', e.message)); return;
+  }
   const k = r.koc;
   const content = el.querySelector('.content');
   content.innerHTML = `
@@ -157,18 +196,11 @@ export async function renderKocProfile(el, id) {
           : '<p class="muted" style="margin-top:8px">Chưa có đánh giá.</p>'}
       </div>
     </div>
-    <div class="card" style="margin-top:16px;text-align:center;padding:28px 20px;background:#f8fafc;border:1px solid var(--border);border-radius:18px">
+    ${state.user?.role === 'business' ? `<div class="card" style="margin-top:16px;text-align:center;padding:28px 20px;background:#f8fafc;border:1px solid var(--border);border-radius:18px">
       <h3 style="margin-bottom:8px;font-size:20px;color:var(--navy)">Bạn muốn đặt booking KOC này?</h3>
-      <p class="muted" style="margin-bottom:16px;font-size:14px">Đăng ký tài khoản doanh nghiệp để gửi brief, xác nhận giá niêm yết và thanh toán an toàn qua ví đảm bảo.</p>
+      <p class="muted" style="margin-bottom:16px;font-size:14px">Gửi brief, xác nhận giá niêm yết và thanh toán an toàn qua ví đảm bảo.</p>
       <div class="row" style="justify-content:center;gap:12px;flex-wrap:wrap">
-        ${state.user?.role === 'business'
-          ? `<a href="#/find?book=${esc(k.id)}" class="btn primary" style="background:#ea583c;color:#fff;border:none;min-width:200px;font-weight:700;box-shadow:0 4px 16px rgba(234,88,60,0.35)">Đặt booking</a>`
-          : `<a href="/#/dang-ky?role=business" data-book-intent class="btn primary" style="background:#ea583c;color:#fff;border:none;min-width:200px;font-weight:700;box-shadow:0 4px 16px rgba(234,88,60,0.35)">Đăng ký Doanh nghiệp</a>
-        <a href="#/login" data-book-intent class="btn ghost" style="min-width:180px">Đăng nhập để đặt booking</a>`}
+        <a href="#/find?book=${esc(k.id)}" class="btn primary" style="background:#ea583c;color:#fff;border:none;min-width:200px;font-weight:700;box-shadow:0 4px 16px rgba(234,88,60,0.35)">Đặt booking</a>
       </div>
-    </div>`;
-  // Nhớ KOC đang xem để sau khi đăng nhập (hoặc đăng ký rồi được duyệt) mở thẳng form book.
-  const { ref } = parseKocHash(location.hash);
-  content.querySelectorAll('[data-book-intent]').forEach((a) =>
-    a.addEventListener('click', () => rememberBookIntent(k.id, ref)));
+    </div>` : ''}`;
 }
