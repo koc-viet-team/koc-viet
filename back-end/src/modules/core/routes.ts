@@ -2335,11 +2335,18 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
     p.startsWith("/api/koc/") &&
     !["dashboard", "accepting", "profile", "campaigns"].includes(p.split("/")[3])
   ) {
+    // Hồ sơ chi tiết (bio, kênh MXH, bảng giá, đánh giá) chỉ dành cho doanh nghiệp
+    // đã đăng nhập và admin; khách chỉ xem thẻ ở trang Khám phá (/api/kocs).
+    if (!me)
+      return err("Vui lòng đăng nhập tài khoản doanh nghiệp để xem hồ sơ KOC", 401);
+    if (!["business", "admin"].includes(me.role))
+      return err("Chỉ tài khoản doanh nghiệp mới xem được hồ sơ chi tiết KOC", 403);
     const id = p.split("/")[3];
     const r = await env.DB.prepare("SELECT * FROM kocs WHERE id=?")
       .bind(id)
       .first();
-    if (!r) return err("Không tìm thấy KOC", 404);
+    if (!r || (me.role !== "admin" && r.status !== "active"))
+      return err("Không tìm thấy KOC", 404);
     const pr = await env.DB.prepare(
       "SELECT category,price,description FROM koc_prices WHERE koc_id=?",
     )
