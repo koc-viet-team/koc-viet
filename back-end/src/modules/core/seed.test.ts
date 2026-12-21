@@ -4,12 +4,26 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
   KOC_AVATARS,
+  demoAccountsEnabled,
+  demoSeedEnabled,
   KOC_DEMO_PRICES,
   KOC_PROFILE_AVATAR_OVERRIDES,
   TIERS,
   syncKocCatalog,
   tierOf,
 } from "./seed.js";
+
+test("only an explicitly enabled development seed can create demo logins", () => {
+  assert.equal(demoSeedEnabled({ NODE_ENV: "development", DEMO_ACCOUNTS_ENABLED: "true" }), true);
+  assert.equal(demoSeedEnabled({ NODE_ENV: "development" }), false);
+  assert.equal(demoSeedEnabled({ NODE_ENV: "production", DEMO_ACCOUNTS_ENABLED: "true" }), false);
+  assert.equal(demoSeedEnabled({ DEMO_ACCOUNTS_ENABLED: "true" }), false);
+});
+
+test("changing seed defaults preserves the existing login policy", () => {
+  assert.equal(demoAccountsEnabled({ NODE_ENV: "production" }), true);
+  assert.equal(demoAccountsEnabled({ DEMO_ACCOUNTS_ENABLED: "false" }), false);
+});
 
 test("defines the five KOC tiers and requested price ranges", () => {
   assert.deepEqual(TIERS.map((tier) => tier.name), ["Nano", "Micro", "Mid", "Macro", "Mega"]);

@@ -879,9 +879,8 @@ function newPayOSOrderCode() {
   return Number.parseInt(uid().replace(/-/g, '').slice(0, 12), 16);
 }
 
-function canUseDemoPayment(env, me, url) {
+function canUseDemoPayment(env, url) {
   return env.DEMO_PAYMENT_ENABLED === 'true' ||
-    me?.email === 'business@demo.vn' ||
     ['localhost', '127.0.0.1'].includes(url.hostname);
 }
 
@@ -3307,7 +3306,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
 
   if (p === "/api/booking/payment/demo-paid" && m === "POST") {
     if (me.role !== "business") return err("Chỉ doanh nghiệp được xác nhận thanh toán demo", 403);
-    if (!canUseDemoPayment(env, me, url))
+    if (!canUseDemoPayment(env, url))
       return err("Thanh toán demo không được bật trên môi trường này", 403);
     const booking = await env.DB.prepare(
       `SELECT * FROM bookings WHERE id=? AND business_id=?`,
@@ -3805,7 +3804,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
       per,
       total: paginated ? total : results.length,
       pages: paginated ? Math.max(1, Math.ceil(total / per)) : 1,
-      demoPaymentAllowed: me.role === "business" && canUseDemoPayment(env, me, url),
+      demoPaymentAllowed: me.role === "business" && canUseDemoPayment(env, url),
     });
   }
 
