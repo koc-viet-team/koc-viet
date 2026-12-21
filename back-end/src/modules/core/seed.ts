@@ -1,6 +1,6 @@
 // @ts-nocheck -- compatibility core migrated from the original Worker; type incrementally by domain.
 import { now, uid } from './db.js';
-import { hashPassword } from './lib/password.js';
+import { hashPassword, validatePassword } from './lib/password.js';
 import kolProfiles from './data/kol-profiles.json' with { type: 'json' };
 
 // Vietnamese seed data. Deterministic (no Math.random) so tests are reproducible.
@@ -47,11 +47,10 @@ async function seedState(env) {
 }
 
 const DEMO_ACCOUNT_META_KEY = 'demo_account_ids_v1';
-const DEMO_ACCOUNT_PASSWORD = 'demo123';
 const DEMO_ACCOUNT_DEFS = [
-  { role: 'koc', legacyEmail: 'koc@demo.vn', legacyName: 'Nguyễn Thu Hà' },
-  { role: 'business', legacyEmail: 'business@demo.vn', legacyName: 'Cocoon' },
-  { role: 'admin', legacyEmail: 'admin@demo.vn', legacyName: 'Admin NetViet' },
+  { role: 'koc', legacyEmailDigest: '244a592fe6daae779dd72c97ac2f2ff9bdfdd2e3ddec52eeb4b3208f72b6d0cb', legacyName: 'Nguyễn Thu Hà' },
+  { role: 'business', legacyEmailDigest: 'ad20c8ed6861f7a3f16c3744f0bea897a977f263e67a3ac5a48de0975ca1ad92', legacyName: 'Cocoon' },
+  { role: 'admin', legacyEmailDigest: 'd19c3797a50f46c96530318a35e0e57a63b8c7b74cdd2adcff72fbbc69543f2d', legacyName: 'Admin NetViet' },
 ];
 
 async function ensureDemoAccountIds(env) {
@@ -70,9 +69,9 @@ async function ensureDemoAccountIds(env) {
   for (const def of DEMO_ACCOUNT_DEFS) {
     const user = await env.DB.prepare(
       `SELECT id FROM users
-       WHERE role=? AND (email=? OR name=?)
+       WHERE role=? AND (encode(sha256(convert_to(email, 'UTF8')), 'hex')=? OR name=?)
        ORDER BY created_at ASC LIMIT 1`
-    ).bind(def.role, def.legacyEmail, def.legacyName).first();
+    ).bind(def.role, def.legacyEmailDigest, def.legacyName).first();
     if (user?.id) ids[def.role] = user.id;
   }
   if (Object.keys(ids).length) {
@@ -84,12 +83,19 @@ async function ensureDemoAccountIds(env) {
   return ids;
 }
 
+// Preserve the existing sign-in policy for accounts already stored in the database.
 export function demoAccountsEnabled(env) {
   const configured = String(env.DEMO_ACCOUNTS_ENABLED || '').trim().toLowerCase();
-  // This product intentionally exposes its seeded demo accounts. Nexrall does
-  // not automatically import local .dev.vars/wrangler vars, so an absent value
-  // must preserve demo access. Operators can still disable it explicitly.
   return !['false', '0', 'off', 'no'].includes(configured);
+}
+
+export function demoSeedEnabled(env) {
+  return env.NODE_ENV === 'development' && env.DEMO_ACCOUNTS_ENABLED === 'true';
+}
+
+function demoCredentials(env, role) {
+  const prefix = 'DEMO_' + role.toUpperCase();
+  return { email: String(env[prefix + '_EMAIL'] || '').trim().toLowerCase(), password: env[prefix + '_PASSWORD'] };
 }
 
 export async function getDemoAccounts(env) {
@@ -253,11 +259,6 @@ export async function seedIfEmpty(env) {
 
 async function doSeed(env) {
   const t = now();
-  const demoPasswordHashes = await Promise.all([
-    hashPassword(DEMO_ACCOUNT_PASSWORD),
-    hashPassword(DEMO_ACCOUNT_PASSWORD),
-    hashPassword(DEMO_ACCOUNT_PASSWORD),
-  ]);
   const kocDefs = [
     ['Nguyễn Thu Hà','TP.HCM',['Mỹ phẩm','Thời trang'],820000,6.2,[['TikTok','@thuha',920000],['Instagram','@thuha',540000]],true],
     ['Trần Minh Quân','Hà Nội',['Công nghệ','Gia dụng'],210000,4.8,[['YouTube','MinhQuanTech',260000]],false],
@@ -313,18 +314,20 @@ async function doSeed(env) {
       .bind(id, b[0], b[1], b[2], t - i*86400));
   });
 
-  // demo users
-  const demoAccountIds = {
-    koc: uid(),
-    business: uid(),
-    admin: uid(),
-  };
-  stmts.push(env.DB.prepare(`INSERT INTO users (id,email,password,role,name,koc_id,created_at) VALUES (?,?,?,?,?,?,?)`)
-    .bind(demoAccountIds.koc,'koc@demo.vn',demoPasswordHashes[0],'koc','Nguyễn Thu Hà',kocIds[0].id,t));
-  stmts.push(env.DB.prepare(`INSERT INTO users (id,email,password,role,name,business_id,created_at) VALUES (?,?,?,?,?,?,?)`)
-    .bind(demoAccountIds.business,'business@demo.vn',demoPasswordHashes[1],'business','Cocoon',bizIds[0],t));
-  stmts.push(env.DB.prepare(`INSERT INTO users (id,email,password,role,name,created_at) VALUES (?,?,?,?,?,?)`)
-    .bind(demoAccountIds.admin,'admin@demo.vn',demoPasswordHashes[2],'admin','Admin NetViet',t));
+  const demoAccountIds = {};
+  if (demoSeedEnabled(env)) {
+    for (const { role, legacyName } of DEMO_ACCOUNT_DEFS) {
+      const { email, password } = demoCredentials(env, role);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || validatePassword(password))
+        throw new Error('Configure a local demo email and strong password for role ' + role);
+      const id = uid();
+      demoAccountIds[role] = id;
+      stmts.push(env.DB.prepare(
+        'INSERT INTO users (id,email,password,role,name,koc_id,business_id,created_at) VALUES (?,?,?,?,?,?,?,?)'
+      ).bind(id, email, await hashPassword(password), role, legacyName,
+        role === 'koc' ? kocIds[0].id : null, role === 'business' ? bizIds[0] : null, t));
+    }
+  }
   stmts.push(env.DB.prepare(
     `INSERT INTO _meta (k,v) VALUES (?,?)
      ON CONFLICT(k) DO UPDATE SET v=excluded.v`
@@ -454,10 +457,11 @@ export async function seedExtras(env) {
 // Additive, idempotent fixtures for KOC acceptance/QC flows. Kept separate from
 // the original seed guard so existing local databases also receive the scenarios.
 export async function seedQcFixtures(env) {
+  if (!demoSeedEnabled(env)) return;
   const demoAccountIds = await ensureDemoAccountIds(env);
   const demoUser = demoAccountIds.koc
     ? await env.DB.prepare(
-        `SELECT id,koc_id FROM users WHERE id=? AND role='koc'`,
+        `SELECT id,koc_id,email FROM users WHERE id=? AND role='koc'`,
       ).bind(demoAccountIds.koc).first()
     : null;
   const business = await env.DB.prepare(
@@ -473,13 +477,13 @@ export async function seedQcFixtures(env) {
   // Keep legacy demo profiles editable even when they predate payout columns.
   await env.DB.prepare(
     `UPDATE kocs SET
-       email=COALESCE(NULLIF(email,''),'koc@demo.vn'),
+       email=COALESCE(NULLIF(email,''),?),
        bank_name=COALESCE(NULLIF(bank_name,''),'Vietcombank'),
        bank_bin=COALESCE(NULLIF(bank_bin,''),'970436'),
        bank_account=COALESCE(NULLIF(bank_account,''),'0123456789'),
        bank_owner=COALESCE(NULLIF(bank_owner,''),'NGUYEN THU HA')
      WHERE id=?`
-  ).bind(kocId).run();
+  ).bind(demoUser.email, kocId).run();
 
   const marker = await env.DB.prepare(`SELECT v FROM _meta WHERE k='qc_fixtures_v1'`).first();
   if (marker) {
