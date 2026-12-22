@@ -33,6 +33,7 @@ import { createPayOSPayout } from './lib/payosPayout.js';
 import { createPartnerPayout, resolvePartnerPayout, PAYOUT_TICKET_SOURCE, MIN_PARTNER_WITHDRAW, PartnerPayoutError } from './lib/partnerPayout.js';
 import { PAYOUT_BANKS, payoutBankBinError } from './lib/bankDestination.js';
 import { pushPublicKey, sendPushToUser } from './lib/webPush.js';
+import { buildKocCsv, kocExportFilename } from './lib/kocExport.js';
 import {
   walletBalances,
   walletTransactions,
@@ -410,6 +411,24 @@ async function consumeRateLimit(env, scope, identity, limit, windowSeconds) {
 function requestIp(request) {
   return String(request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'unknown')
     .split(',')[0].trim();
+}
+
+// Shared by the admin KOC list and its CSV export so both apply the same filter.
+function adminKocFilter(q) {
+  const where = [];
+  const bind = [];
+  if (q.get("status")) {
+    where.push(`status=?`);
+    bind.push(q.get("status"));
+  }
+  const searchField = ['email', 'phone'].includes(q.get('searchBy')) ? q.get('searchBy') : 'name';
+  if (q.get("search")) {
+    // Plain text searches names; contact details require an explicit field.
+    const search = sqlSearch([searchField], q.get('search'));
+    where.push(search.sql);
+    bind.push(...search.bindings);
+  }
+  return { clause: where.length ? `WHERE ${where.join(" AND ")}` : "", bind, searchField };
 }
 
 function parseKoc(r) {
@@ -3124,6 +3143,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
   if (!me) return err("Chưa đăng nhập", 401);
   const isAdmin = me.role === "admin";
   if (p.startsWith('/api/admin/social-changes') && !isAdmin) return err('Không có quyền duyệt đổi kênh', 403);
+  if (p === '/api/admin/kocs/export' && !isAdmin) return err('Chỉ admin mới xuất được dữ liệu KOC', 403);
 
   // ---------- In-app notifications ----------
   if (p === "/api/push/config" && m === "GET") {
@@ -6621,20 +6641,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
       const q = url.searchParams;
       const page = Math.max(1, parseInt(q.get("page") || "1"));
       const per = 10;
-      const where = [];
-      const bind = [];
-      if (q.get("status")) {
-        where.push(`status=?`);
-        bind.push(q.get("status"));
-      }
-      if (q.get("search")) {
-        // Plain text searches names; contact details require an explicit field.
-        const field = ['email', 'phone'].includes(q.get('searchBy')) ? q.get('searchBy') : 'name';
-        const search = sqlSearch([field], q.get('search'));
-        where.push(search.sql);
-        bind.push(...search.bindings);
-      }
-      const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+      const { clause, bind } = adminKocFilter(q);
       const total = Number(
         (await env.DB.prepare(`SELECT COUNT(*) c FROM kocs ${clause}`)
           .bind(...bind)
@@ -6673,6 +6680,35 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
         total,
         page,
         pages: Math.ceil(total / per) || 1,
+      });
+    }
+    // ---------- KOC export (CSV for Excel): same filters as the list, all pages.
+    // No bank details, identity documents or contracts. ----------
+    if (p === "/api/admin/kocs/export" && m === "GET") {
+      const { clause, bind, searchField } = adminKocFilter(url.searchParams);
+      const MAX_EXPORT_ROWS = 20000;
+      const { results: kocRows } = await env.DB.prepare(
+        `SELECT id,name,status,tier,categories,province,socials,followers,followers_verified,
+           created_at,completed_bookings,rating,reviews_count,email,phone
+         FROM kocs ${clause} ORDER BY created_at DESC,rowid DESC LIMIT ?`,
+      ).bind(...bind, MAX_EXPORT_ROWS + 1).all();
+      if (kocRows.length > MAX_EXPORT_ROWS)
+        return err(`Kết quả vượt quá ${MAX_EXPORT_ROWS.toLocaleString("vi-VN")} KOC. Vui lòng lọc bớt rồi xuất lại.`, 413);
+      const { results: priceRows } = await env.DB.prepare(
+        `SELECT koc_id,category,price FROM koc_prices WHERE koc_id IN (SELECT id FROM kocs ${clause})`,
+      ).bind(...bind).all();
+      const csv = buildKocCsv(kocRows.map(parseKoc), priceRows);
+      // Log the filter shape only: the search text may itself be an email or phone.
+      await audit(env, me.id, "koc.export", "",
+        `rows=${kocRows.length};status=${String(url.searchParams.get("status") || "all").slice(0, 30)};search=${url.searchParams.get("search") ? searchField : "none"}`);
+      return new Response(csv, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${kocExportFilename(now())}"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
       });
     }
     if (p === "/api/admin/social-changes" && m === "GET") {
