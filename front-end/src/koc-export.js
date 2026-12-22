@@ -1,4 +1,4 @@
-// Admin "Xuất Excel" for the KOC directory: downloads the CSV built by
+// Admin "Xuất Excel" for the KOC directory: downloads the .xlsx built by
 // GET /api/admin/kocs/export with the filters currently shown in the table.
 
 export function kocExportPath(filters = {}) {
@@ -14,11 +14,11 @@ export function kocExportPath(filters = {}) {
   return "/api/admin/kocs/export" + (query ? "?" + query : "");
 }
 
-export function filenameFromDisposition(header, fallback = "koc-viet-kocs.csv") {
+export function filenameFromDisposition(header, fallback = "koc-viet-kocs.xlsx") {
   const match = /filename="?([^";]+)"?/i.exec(String(header || ""));
   const name = match ? match[1].trim() : "";
   // Only keep a plain file name; never let a header choose a path.
-  return /^[\w.-]+\.csv$/i.test(name) ? name : fallback;
+  return /^[\w.-]+\.xlsx$/i.test(name) ? name : fallback;
 }
 
 export async function downloadKocExport(filters, { fetchImpl = fetch, doc = document } = {}) {

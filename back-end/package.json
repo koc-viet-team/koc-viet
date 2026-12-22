@@ -19,6 +19,7 @@
     "compression": "latest",
     "cors": "latest",
     "dotenv": "latest",
+    "exceljs": "4.4.0",
     "express": "latest",
     "helmet": "latest",
     "pg": "latest",

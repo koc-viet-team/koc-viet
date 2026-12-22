@@ -13,11 +13,12 @@ test("export path mirrors the KOC directory filters, without paging", () => {
 });
 
 test("file name comes from the server header and is never a path", () => {
-  assert.equal(filenameFromDisposition('attachment; filename="koc-viet-kocs-20261222.csv"'), "koc-viet-kocs-20261222.csv");
-  assert.equal(filenameFromDisposition("attachment; filename=koc.csv"), "koc.csv");
-  assert.equal(filenameFromDisposition('attachment; filename="../../evil.csv"'), "koc-viet-kocs.csv");
-  assert.equal(filenameFromDisposition('attachment; filename="run.exe"'), "koc-viet-kocs.csv");
-  assert.equal(filenameFromDisposition(null), "koc-viet-kocs.csv");
+  assert.equal(filenameFromDisposition('attachment; filename="koc-viet-kocs-20261222.xlsx"'), "koc-viet-kocs-20261222.xlsx");
+  assert.equal(filenameFromDisposition("attachment; filename=koc.xlsx"), "koc.xlsx");
+  assert.equal(filenameFromDisposition('attachment; filename="../../evil.xlsx"'), "koc-viet-kocs.xlsx");
+  assert.equal(filenameFromDisposition('attachment; filename="run.exe"'), "koc-viet-kocs.xlsx");
+  assert.equal(filenameFromDisposition(null), "koc-viet-kocs.xlsx");
+  assert.equal(filenameFromDisposition('attachment; filename="old.csv"'), "koc-viet-kocs.xlsx");
 });
 
 function fakeDoc() {
@@ -31,20 +32,20 @@ function fakeDoc() {
   };
 }
 
-test("download saves the CSV with the server's file name", async () => {
+test("download saves the workbook with the server's file name", async () => {
   const doc = fakeDoc();
   let requested = "";
   const fetchImpl = async (path, init) => {
     requested = path;
     assert.equal(init.credentials, "same-origin");
     return new Response("﻿Mã KOC\r\n", {
-      headers: { "content-type": "text/csv", "content-disposition": 'attachment; filename="koc-viet-kocs-20261222.csv"' },
+      headers: { "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "content-disposition": 'attachment; filename="koc-viet-kocs-20261222.xlsx"' },
     });
   };
   const name = await downloadKocExport({ status: "active" }, { fetchImpl, doc });
   assert.equal(requested, "/api/admin/kocs/export?status=active");
-  assert.equal(name, "koc-viet-kocs-20261222.csv");
-  assert.deepEqual(doc.clicked, ["koc-viet-kocs-20261222.csv"]);
+  assert.equal(name, "koc-viet-kocs-20261222.xlsx");
+  assert.deepEqual(doc.clicked, ["koc-viet-kocs-20261222.xlsx"]);
 });
 
 test("server errors are shown to the admin and nothing is downloaded", async () => {

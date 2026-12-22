@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import ExcelJS from 'exceljs';
 import { PostgresD1Adapter } from '../../database/d1-adapter.js';
 import { route } from './routes.js';
 import { signJwt } from './lib/jwt.js';
+import { XLSX_CONTENT_TYPE } from './lib/kocExport.js';
 import { migrate, now } from './db.js';
 
 // TEST_DATABASE_URL must point to a local disposable PostgreSQL database.
 // The test owns a fresh schema (dropped afterwards); every person is fake.
 const SECRET = 'koc-export-test-secret-at-least-32-bytes';
 
-test('admin KOC CSV export: admin only, filters, no sensitive columns, audited', {
+test('admin KOC Excel export: admin only, filters, no sensitive columns, audited', {
   skip: !process.env.TEST_DATABASE_URL,
 }, async () => {
   const url = new URL(process.env.TEST_DATABASE_URL!);
@@ -65,47 +67,51 @@ test('admin KOC CSV export: admin only, filters, no sensitive columns, audited',
       });
       return route(request, env, new URL(request.url));
     };
-    const lines = async (response: Response) => (await response.text()).replace(/^﻿/, '').trimEnd().split('\r\n');
+    // Parse the workbook exactly as Excel would receive it (Express sends arrayBuffer()).
+    const rows = async (response: Response) => {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await response.arrayBuffer() as any);
+      const sheet = workbook.getWorksheet('Danh sách KOC')!;
+      const out: unknown[][] = [];
+      sheet.eachRow(row => { out.push((row.values as unknown[]).slice(1)); });
+      return out;
+    };
+    const ids = async (query: string) => (await rows(await call(query, 'u-admin'))).slice(1).map(row => row[0]);
 
     // --- auth & roles ---
     assert.equal((await call('')).status, 401);
     for (const user of ['u-koc', 'u-biz', 'u-partner']) {
       const response = await call('', user);
       assert.equal(response.status, 403, user);
-      assert.equal(response.headers.get('content-type')?.includes('text/csv'), false);
+      assert.notEqual(response.headers.get('content-type'), XLSX_CONTENT_TYPE);
     }
 
-    // --- admin: all KOCs, newest first, as a downloadable CSV ---
-    let response = await call('', 'u-admin');
+    // --- admin: all KOCs, newest first, as a downloadable .xlsx ---
+    const response = await call('', 'u-admin');
     assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'text/csv; charset=utf-8');
-    assert.match(response.headers.get('content-disposition') || '', /^attachment; filename="koc-viet-kocs-\d{8}\.csv"$/);
+    assert.equal(response.headers.get('content-type'), XLSX_CONTENT_TYPE);
+    assert.match(response.headers.get('content-disposition') || '', /^attachment; filename="koc-viet-kocs-\d{8}\.xlsx"$/);
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    // Express sends arrayBuffer() bytes; text() would silently drop the BOM.
-    const bytes = new Uint8Array(await response.clone().arrayBuffer());
-    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], 'UTF-8 BOM for Excel');
-    const body = new TextDecoder().decode(bytes);
+    const all = await rows(response);
+    const [header, ...data] = all;
+    assert.equal(data.length, 3);
+    assert.ok(header.includes('Giá Thời trang') && header.includes('Giá Ẩm thực'));
+    const text = JSON.stringify(all);
     for (const secret of ['999000111222', 'NH Giả', 'TRAN THI GIA']) {
-      assert.equal(body.includes(secret), false, `bank detail leaked: ${secret}`);
+      assert.equal(text.includes(secret), false, `bank detail leaked: ${secret}`);
     }
-    let all = await lines(response);
-    assert.equal(all.length, 4);
-    assert.ok(all[0].includes('Giá Thời trang (VNĐ)') && all[0].includes('Giá Ẩm thực (VNĐ)'));
-    assert.ok(all[1].startsWith('koc-c,Lê Văn Giả,Đang hoạt động'));
-    assert.ok(all[2].startsWith(`koc-b,"'=HYPERLINK(""http://evil.test"")",Đã khóa`), 'formula neutralized');
-    assert.ok(all[3].startsWith('koc-a,Trần Thị Giả,Đang hoạt động'));
-    assert.ok(all[3].includes(',2000000,'));
-    assert.ok(all[3].endsWith(',a@example.test,"=""0900000001"""'));
+    assert.deepEqual(data.map(row => row[0]), ['koc-c', 'koc-b', 'koc-a']);
+    assert.equal(data[1][1], '=HYPERLINK("http://evil.test")', 'stored as plain text');
+    const at = (name: string) => header.indexOf(name);
+    assert.equal(data[2][at('Giá Thời trang')], 2000000);
+    assert.equal(data[2][at('Email')], 'a@example.test');
+    assert.equal(data[2][at('Số điện thoại')], '0900000001');
 
     // --- same filters as the list ---
-    all = await lines(await call('?status=locked', 'u-admin'));
-    assert.deepEqual(all.slice(1).map(line => line.split(',')[0]), ['koc-b']);
-    all = await lines(await call('?searchBy=phone&search=0900000003', 'u-admin'));
-    assert.deepEqual(all.slice(1).map(line => line.split(',')[0]), ['koc-c']);
-    all = await lines(await call('?search=tran thi', 'u-admin'));
-    assert.deepEqual(all.slice(1).map(line => line.split(',')[0]), ['koc-a']);
-    all = await lines(await call('?status=rejected', 'u-admin'));
-    assert.equal(all.length, 1, 'header only when nothing matches');
+    assert.deepEqual(await ids('?status=locked'), ['koc-b']);
+    assert.deepEqual(await ids('?searchBy=phone&search=0900000003'), ['koc-c']);
+    assert.deepEqual(await ids('?search=tran thi'), ['koc-a']);
+    assert.deepEqual(await ids('?status=rejected'), [], 'header only when nothing matches');
 
     // --- audited, without the search text itself ---
     const audits = (await pool.query(

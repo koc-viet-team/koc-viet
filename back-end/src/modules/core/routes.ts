@@ -33,7 +33,7 @@ import { createPayOSPayout } from './lib/payosPayout.js';
 import { createPartnerPayout, resolvePartnerPayout, PAYOUT_TICKET_SOURCE, MIN_PARTNER_WITHDRAW, PartnerPayoutError } from './lib/partnerPayout.js';
 import { PAYOUT_BANKS, payoutBankBinError } from './lib/bankDestination.js';
 import { pushPublicKey, sendPushToUser } from './lib/webPush.js';
-import { buildKocCsv, kocExportFilename } from './lib/kocExport.js';
+import { buildKocWorkbook, kocExportFilename, XLSX_CONTENT_TYPE } from './lib/kocExport.js';
 import {
   walletBalances,
   walletTransactions,
@@ -6682,7 +6682,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
         pages: Math.ceil(total / per) || 1,
       });
     }
-    // ---------- KOC export (CSV for Excel): same filters as the list, all pages.
+    // ---------- KOC export (formatted .xlsx): same filters as the list, all pages.
     // No bank details, identity documents or contracts. ----------
     if (p === "/api/admin/kocs/export" && m === "GET") {
       const { clause, bind, searchField } = adminKocFilter(url.searchParams);
@@ -6697,14 +6697,14 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
       const { results: priceRows } = await env.DB.prepare(
         `SELECT koc_id,category,price FROM koc_prices WHERE koc_id IN (SELECT id FROM kocs ${clause})`,
       ).bind(...bind).all();
-      const csv = buildKocCsv(kocRows.map(parseKoc), priceRows);
+      const workbook = await buildKocWorkbook(kocRows.map(parseKoc), priceRows);
       // Log the filter shape only: the search text may itself be an email or phone.
       await audit(env, me.id, "koc.export", "",
         `rows=${kocRows.length};status=${String(url.searchParams.get("status") || "all").slice(0, 30)};search=${url.searchParams.get("search") ? searchField : "none"}`);
-      return new Response(csv, {
+      return new Response(workbook, {
         status: 200,
         headers: {
-          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Type": XLSX_CONTENT_TYPE,
           "Content-Disposition": `attachment; filename="${kocExportFilename(now())}"`,
           "Cache-Control": "no-store",
           "X-Content-Type-Options": "nosniff",
