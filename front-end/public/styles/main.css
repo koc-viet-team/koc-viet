@@ -159,6 +159,9 @@ label{display:block;font-weight:500;margin-bottom:6px;font-size:13px}
 .btn.danger{background:var(--error);color:#fff}
 .btn.ok{background:var(--success);color:#fff}
 .btn:disabled{opacity:.5;pointer-events:none}
+.btn.ghost.koc-export-btn{transition:background-color .15s ease,color .15s ease,border-color .15s ease}
+.btn.ghost.koc-export-btn:hover,.btn.ghost.koc-export-btn:focus-visible{background:var(--primary);color:#fff;border-color:var(--primary)}
+.btn.ghost.koc-export-btn:active{background:var(--primary-h);border-color:var(--primary-h)}
 
 .card{background:var(--card);border-radius:var(--r-card);border:1px solid var(--border);padding:16px}
 .chip{display:inline-flex;align-items:center;gap:4px;border-radius:9999px;padding:3px 10px;font-size:12px;font-weight:500;background:var(--tint);color:var(--primary-text)}
