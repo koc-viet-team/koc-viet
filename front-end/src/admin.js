@@ -821,7 +821,7 @@ const kocDirectorySearchFields = {
 };
 async function kocDirectory(el) {
   el.innerHTML = `<div class="between"><div><h1>Thông tin KOC</h1><p class="muted">Tra cứu hồ sơ, chỉ số hoạt động và thông tin thanh toán của KOC.</p></div>
-      <button class="btn ghost sm" id="koc-directory-export" title="Xuất tất cả KOC theo bộ lọc đang hiển thị (không gồm thông tin ngân hàng, CCCD)">Xuất Excel</button></div>
+      <button class="btn ghost sm koc-export-btn" id="koc-directory-export" title="Xuất tất cả KOC theo bộ lọc đang hiển thị (không gồm thông tin ngân hàng, CCCD)">Xuất Excel</button></div>
     <div class="filters" style="margin:14px 0">
       <div class="field"><label for="koc-directory-search-by">Tìm theo</label><select id="koc-directory-search-by">${Object.entries(kocDirectorySearchFields).map(([value, field]) => `<option value="${value}" ${kocDirectoryFilters.searchBy === value ? "selected" : ""}>${field.label}</option>`).join("")}</select></div>
       <div class="field" style="flex:1"><label for="koc-directory-search">Tìm kiếm</label><input type="search" maxlength="120" id="koc-directory-search" value="${esc(kocDirectoryFilters.search)}" placeholder="${kocDirectorySearchFields[kocDirectoryFilters.searchBy].placeholder}"></div>
