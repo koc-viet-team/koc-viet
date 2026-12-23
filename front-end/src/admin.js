@@ -28,6 +28,7 @@ import { formatPaymentTime as formatBookingTime } from "./payment-time.js";
 import { mountListSearch, searchForm, bindSearchForm } from "./list-search.js";
 import { socialProfileUrl } from "./social-channels.js";
 import { downloadKocExport } from "./koc-export.js";
+import { downloadContractExport } from "./contract-export.js";
 
 const NAV = [
   ["#/dashboard", icon("kpi", "sidebar-icon"), "Tổng quan hoạt động"],
@@ -1419,6 +1420,12 @@ async function contractsAdmin(el) {
       <div class="field"><label>Trạng thái</label><select id="ct-status"><option value="">Tất cả</option><option value="pending">Chờ duyệt</option><option value="leader_ok">Trưởng nhóm duyệt</option><option value="active">Đã kích hoạt</option><option value="rejected">Từ chối</option></select></div>
       <button class="btn primary sm" id="ct-go">Tìm</button>
     </div>
+    <div class="filters" style="margin:0 0 14px;align-items:flex-end">
+      <div class="field"><label for="ct-export-from">Ký từ ngày</label><input type="date" id="ct-export-from"></div>
+      <div class="field"><label for="ct-export-to">Đến ngày</label><input type="date" id="ct-export-to"></div>
+      <button class="btn ghost sm koc-export-btn" id="ct-export" title="Tải file ZIP gồm hợp đồng đã ký (HTML, in ra PDF được) và danh sách Excel. Mỗi lần tải đều được ghi nhật ký.">Xuất hợp đồng (ZIP)</button>
+      <div class="muted" style="font-size:12px;flex-basis:100%">Để trống ngày để xuất tất cả. File chứa CCCD, số tài khoản và chữ ký thật của KOC, chỉ lưu trữ nội bộ.</div>
+    </div>
     <div id="ct-list">${skeletonPage("contracts")}</div>`;
   document.getElementById("ct-go").addEventListener("click", () => {
     ctrFilters = {
@@ -1427,6 +1434,23 @@ async function contractsAdmin(el) {
       status: document.getElementById("ct-status").value,
     };
     loadContracts(el);
+  });
+  el.querySelector("#ct-export").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    button.textContent = "Đang xuất…";
+    try {
+      await downloadContractExport({
+        from: el.querySelector("#ct-export-from").value,
+        to: el.querySelector("#ct-export-to").value,
+      });
+      toast("Đã xuất file hợp đồng", "ok");
+    } catch (e) {
+      toast(e.message, "err");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Xuất hợp đồng (ZIP)";
+    }
   });
   el.querySelector("#ct-search").addEventListener("keydown", event => {
     if (event.key === "Enter") el.querySelector("#ct-go").click();

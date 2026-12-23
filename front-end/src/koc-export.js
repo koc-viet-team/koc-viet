@@ -14,15 +14,20 @@ export function kocExportPath(filters = {}) {
   return "/api/admin/kocs/export" + (query ? "?" + query : "");
 }
 
-export function filenameFromDisposition(header, fallback = "koc-viet-kocs.xlsx") {
+export function filenameFromDisposition(header, fallback = "koc-viet-kocs.xlsx", ext = "xlsx") {
   const match = /filename="?([^";]+)"?/i.exec(String(header || ""));
   const name = match ? match[1].trim() : "";
-  // Only keep a plain file name; never let a header choose a path.
-  return /^[\w.-]+\.xlsx$/i.test(name) ? name : fallback;
+  // Only keep a plain file name with the expected extension; never let a header choose a path.
+  return /^[\w.-]+$/.test(name) && name.toLowerCase().endsWith("." + ext) ? name : fallback;
 }
 
-export async function downloadKocExport(filters, { fetchImpl = fetch, doc = document } = {}) {
-  const res = await fetchImpl(kocExportPath(filters), { credentials: "same-origin" });
+export function downloadKocExport(filters, options = {}) {
+  return downloadApiFile(kocExportPath(filters), { ...options, fallback: "koc-viet-kocs.xlsx", ext: "xlsx" });
+}
+
+// Shared by the admin exports: fetch an attachment and save it under the server's file name.
+export async function downloadApiFile(path, { fallback, ext, fetchImpl = fetch, doc = document } = {}) {
+  const res = await fetchImpl(path, { credentials: "same-origin" });
   if (!res.ok) {
     let message = "Không xuất được file (" + res.status + ")";
     try { message = (await res.json()).error || message; } catch (_) {}
@@ -32,7 +37,7 @@ export async function downloadKocExport(filters, { fetchImpl = fetch, doc = docu
   const href = URL.createObjectURL(blob);
   const link = doc.createElement("a");
   link.href = href;
-  link.download = filenameFromDisposition(res.headers.get("content-disposition"));
+  link.download = filenameFromDisposition(res.headers.get("content-disposition"), fallback, ext);
   doc.body.appendChild(link);
   link.click();
   link.remove();

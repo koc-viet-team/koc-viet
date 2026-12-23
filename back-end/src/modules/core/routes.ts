@@ -34,6 +34,7 @@ import { createPartnerPayout, resolvePartnerPayout, PAYOUT_TICKET_SOURCE, MIN_PA
 import { PAYOUT_BANKS, payoutBankBinError } from './lib/bankDestination.js';
 import { pushPublicKey, sendPushToUser } from './lib/webPush.js';
 import { buildKocWorkbook, kocExportFilename, XLSX_CONTENT_TYPE } from './lib/kocExport.js';
+import { buildContractsZip, contractsZipFilename, parseContractDateRange, MAX_EXPORT_CONTRACTS, MAX_EXPORT_HTML_BYTES, ZIP_CONTENT_TYPE } from './lib/contractExport.js';
 import {
   walletBalances,
   walletTransactions,
@@ -3144,6 +3145,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
   const isAdmin = me.role === "admin";
   if (p.startsWith('/api/admin/social-changes') && !isAdmin) return err('Không có quyền duyệt đổi kênh', 403);
   if (p === '/api/admin/kocs/export' && !isAdmin) return err('Chỉ admin mới xuất được dữ liệu KOC', 403);
+  if (p === '/api/admin/contracts/export' && !isAdmin) return err('Chỉ admin mới xuất được hợp đồng KOC', 403);
 
   // ---------- In-app notifications ----------
   if (p === "/api/push/config" && m === "GET") {
@@ -7687,6 +7689,45 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
           max: byTier[r.tier].max,
         }));
       return J({ ok: true, warnings });
+    }
+    if (p === "/api/admin/contracts/export" && m === "GET") {
+      const range = parseContractDateRange(url.searchParams.get("from"), url.searchParams.get("to"));
+      if ("error" in range) return err(range.error);
+      // Legacy rows have no signed time; fall back to when the profile was created.
+      const where = ["contract_hash IS NOT NULL"];
+      const bind = [];
+      if (range.from !== null) { where.push("COALESCE(contract_signed_at, created_at) >= ?"); bind.push(range.from); }
+      if (range.to !== null) { where.push("COALESCE(contract_signed_at, created_at) < ?"); bind.push(range.to); }
+      const w = "WHERE " + where.join(" AND ");
+      const size = await env.DB.prepare(
+        `SELECT COUNT(*) c, COALESCE(SUM(LENGTH(contract_html)),0) bytes FROM kocs ${w}`,
+      ).bind(...bind).first();
+      if (Number(size?.c) > MAX_EXPORT_CONTRACTS || Number(size?.bytes) > MAX_EXPORT_HTML_BYTES)
+        return err(`Khoảng thời gian có quá nhiều hợp đồng (${Number(size?.c).toLocaleString("vi-VN")}). Vui lòng chọn khoảng ngắn hơn rồi xuất lại.`, 413);
+      const { results: contractRows } = await env.DB.prepare(
+        `SELECT id,name,tier,status,contract_hash,contract_version,contract_signed_at,contract_html,created_at
+         FROM kocs ${w} ORDER BY COALESCE(contract_signed_at, created_at) DESC, id`,
+      ).bind(...bind).all();
+      const zip = await buildContractsZip(contractRows);
+      // Every download must be traceable: unlike audit(), a failed log blocks the file.
+      try {
+        await env.DB.prepare(
+          `INSERT INTO audit_log (id,actor,action,ref,detail,created_at) VALUES (?,?,?,?,?,?)`,
+        ).bind(uid(), me.id, "contracts.export", "",
+          `count=${contractRows.length};signed=${contractRows.filter((row) => row.contract_html).length};range=${range.label}`, now()).run();
+      } catch (error) {
+        console.error("contracts.export audit failed:", error?.message || error);
+        return err("Không ghi được nhật ký xuất hợp đồng nên chưa thể tải file. Vui lòng thử lại.", 503);
+      }
+      return new Response(zip, {
+        status: 200,
+        headers: {
+          "Content-Type": ZIP_CONTENT_TYPE,
+          "Content-Disposition": `attachment; filename="${contractsZipFilename(now(), range)}"`,
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
     }
     if (p === "/api/admin/contracts") {
       const q = url.searchParams;
