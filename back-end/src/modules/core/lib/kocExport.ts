@@ -25,7 +25,7 @@ export type ExportPrice = { koc_id: string; category: string; price: number | st
 
 export const XLSX_CONTENT_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-const STATUS_LABELS: Record<string, string> = {
+export const STATUS_LABELS: Record<string, string> = {
   pending: 'Chờ duyệt',
   leader_ok: 'Trưởng nhóm đã duyệt',
   active: 'Đang hoạt động',
