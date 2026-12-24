@@ -1,5 +1,11 @@
 // @ts-nocheck -- compatibility core migrated from the original Worker; type incrementally by domain.
+import nodemailer from 'nodemailer';
+
 const BREVO_SEND_URL = 'https://api.brevo.com/v3/smtp/email';
+// Keep Brevo short so the SMTP fallback still answers within a normal request.
+const BREVO_TIMEOUT_MS = 5000;
+const SMTP_TIMEOUT_MS = 10000;
+const EMAIL_PROVIDERS = new Set(['auto', 'brevo', 'smtp']);
 
 const WINDOWS_1252_BYTES = new Map([
   ['€', 0x80], ['‚', 0x82], ['ƒ', 0x83], ['„', 0x84], ['…', 0x85],
@@ -75,19 +81,35 @@ function formatMoney(value) {
   return `${Number(value || 0).toLocaleString('vi-VN')}đ`;
 }
 
-export async function sendTransactionalEmail(env, {
-  to,
-  subject,
-  htmlContent,
-  textContent,
-  tags = [],
-}) {
-  const { apiKey, senderEmail, senderName } = mailConfig(env);
-  const recipient = String(to || '').trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
-    throw new Error('Địa chỉ email người nhận không hợp lệ');
+// SMTP fallback (e.g. Gmail with an App Password). Returns null when not configured.
+function smtpConfig(env) {
+  const host = String(env.SMTP_HOST || '').trim();
+  const user = String(env.SMTP_USER || '').trim();
+  // Gmail shows App Passwords in groups of four; spaces are not part of the secret.
+  const pass = String(env.SMTP_PASS || '').replace(/\s+/g, '');
+  if (!host && !user && !pass) return null;
+  if (!host || !user || !pass) {
+    throw new Error('Thiếu cấu hình SMTP_HOST, SMTP_USER hoặc SMTP_PASS');
   }
+  const port = Number(String(env.SMTP_PORT || '587').trim());
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Cấu hình SMTP_PORT không hợp lệ');
+  }
+  const senderEmail = String(env.SMTP_FROM_ADDRESS || user).trim();
+  const senderName = repairUtf8Mojibake(String(env.EMAIL_FROM_NAME || 'KOC Việt').trim());
+  return { host, port, secure: port === 465, user, pass, senderEmail, senderName };
+}
 
+function emailProvider(env) {
+  const provider = String(env.EMAIL_PROVIDER || 'auto').trim().toLowerCase();
+  if (!EMAIL_PROVIDERS.has(provider)) {
+    throw new Error('Cấu hình EMAIL_PROVIDER phải là auto, brevo hoặc smtp');
+  }
+  return provider;
+}
+
+async function sendViaBrevo(env, message) {
+  const { apiKey, senderEmail, senderName } = mailConfig(env);
   let response;
   try {
     response = await fetch(BREVO_SEND_URL, {
@@ -97,19 +119,19 @@ export async function sendTransactionalEmail(env, {
         'api-key': apiKey,
         'content-type': 'application/json; charset=utf-8',
       },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(BREVO_TIMEOUT_MS),
       body: JSON.stringify({
         sender: { name: senderName, email: senderEmail },
-        to: [{ email: recipient }],
-        subject: normalizeEmailText(subject),
-        htmlContent: ensureUtf8Html(htmlContent),
-        textContent: normalizeEmailText(textContent),
-        tags,
+        to: [{ email: message.recipient }],
+        subject: message.subject,
+        htmlContent: message.htmlContent,
+        textContent: message.textContent,
+        tags: message.tags,
       }),
     });
   } catch (error) {
     const reason = error?.name === 'TimeoutError'
-      ? 'Brevo không phản hồi sau 10 giây'
+      ? `Brevo không phản hồi sau ${BREVO_TIMEOUT_MS / 1000} giây`
       : error?.message || 'lỗi kết nối';
     throw new Error(`Không kết nối được Brevo: ${reason}`);
   }
@@ -120,7 +142,82 @@ export async function sendTransactionalEmail(env, {
     throw new Error(`Brevo từ chối email: ${reason}`);
   }
 
-  return { messageId: result.messageId || null };
+  return { messageId: result.messageId || null, provider: 'brevo' };
+}
+
+async function sendViaSmtp(config, message) {
+  const transport = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    auth: { user: config.user, pass: config.pass },
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS,
+  });
+  try {
+    const info = await transport.sendMail({
+      from: { name: config.senderName, address: config.senderEmail },
+      to: message.recipient,
+      subject: message.subject,
+      html: message.htmlContent,
+      text: message.textContent,
+    });
+    return { messageId: info?.messageId || null, provider: 'smtp' };
+  } catch (error) {
+    // Only the server's reply is surfaced; nodemailer never includes the password.
+    throw new Error(`SMTP không gửi được email: ${error?.response || error?.message || 'lỗi không xác định'}`);
+  } finally {
+    transport.close?.();
+  }
+}
+
+export async function sendTransactionalEmail(env, {
+  to,
+  subject,
+  htmlContent,
+  textContent,
+  tags = [],
+}) {
+  const provider = emailProvider(env);
+  const recipient = String(to || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
+    throw new Error('Địa chỉ email người nhận không hợp lệ');
+  }
+  const message = {
+    recipient,
+    subject: normalizeEmailText(subject),
+    htmlContent: ensureUtf8Html(htmlContent),
+    textContent: normalizeEmailText(textContent),
+    tags,
+  };
+
+  if (provider === 'smtp') {
+    const smtp = smtpConfig(env);
+    if (!smtp) throw new Error('Thiếu cấu hình SMTP_HOST, SMTP_USER hoặc SMTP_PASS');
+    return sendViaSmtp(smtp, message);
+  }
+  if (provider === 'brevo') return sendViaBrevo(env, message);
+
+  // auto: Brevo first, SMTP only when Brevo fails and SMTP is configured.
+  try {
+    return await sendViaBrevo(env, message);
+  } catch (brevoError) {
+    let smtp;
+    try {
+      smtp = smtpConfig(env);
+    } catch (configError) {
+      throw new Error(`${brevoError?.message}; ${configError?.message}`);
+    }
+    if (!smtp) throw brevoError;
+    console.warn('Brevo lỗi, chuyển sang SMTP dự phòng:', brevoError?.message);
+    try {
+      return await sendViaSmtp(smtp, message);
+    } catch (smtpError) {
+      throw new Error(`${brevoError?.message}; ${smtpError?.message}`);
+    }
+  }
 }
 
 export async function sendOtpEmail(env, _request, to, code) {

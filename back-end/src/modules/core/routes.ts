@@ -1630,7 +1630,7 @@ export async function route(request, env, url) {
           : result.rateLimited
             ? "Bạn đã bấm gửi mã nhiều lần. Vui lòng chờ 10 phút rồi thử lại."
             : "Hiện chưa gửi được email chứa mã đặt lại mật khẩu. Bạn vui lòng thử lại sau ít phút.",
-        result.rateLimited || result.cooldown ? 429 : 502,
+        result.rateLimited || result.cooldown ? 429 : 503,
         result.retryAfter ? { 'Retry-After': String(result.retryAfter) } : undefined,
       );
     return J({ ok: true, sent: true });
@@ -1676,7 +1676,7 @@ export async function route(request, env, url) {
     if (!result.sent)
       return err(
         result.warning || "Chưa gửi được mã OTP. Vui lòng thử lại sau.",
-        result.rateLimited || result.cooldown ? 429 : 502,
+        result.rateLimited || result.cooldown ? 429 : 503,
         result.retryAfter ? { 'Retry-After': String(result.retryAfter) } : undefined,
       );
     return J(result);
@@ -1861,7 +1861,7 @@ export async function route(request, env, url) {
     if (!result.sent)
       return err(
         result.warning || 'Chưa gửi được mã OTP. Vui lòng thử lại sau.',
-        result.rateLimited || result.cooldown ? 429 : 502,
+        result.rateLimited || result.cooldown ? 429 : 503,
         result.retryAfter ? { 'Retry-After': String(result.retryAfter) } : undefined,
       );
     return J(result);
@@ -1882,7 +1882,7 @@ export async function route(request, env, url) {
     if (!r.sent)
       return err(
         r.warning || "Chưa gửi được mã OTP. Vui lòng thử lại sau.",
-        r.rateLimited || r.cooldown ? 429 : 502,
+        r.rateLimited || r.cooldown ? 429 : 503,
         r.retryAfter ? { 'Retry-After': String(r.retryAfter) } : undefined,
       );
     return J(r);

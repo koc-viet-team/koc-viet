@@ -350,9 +350,31 @@ Nếu upload S3 báo `AccessDenied`, kiểm tra:
 Chỉ kiểm tra tên biến, không in giá trị:
 
 ```bash
-grep -E '^(BREVO|EMAIL|PAYOS)_[A-Z0-9_]*=' /var/www/koc-viet/back-end/.env | cut -d= -f1
+grep -E '^(BREVO|EMAIL|SMTP|PAYOS)_[A-Z0-9_]*=' /var/www/koc-viet/back-end/.env | cut -d= -f1
 pm2 logs koc-viet-api --lines 200 --nostream | grep -iE 'brevo|email|smtp|payos|webhook|payment|error'
 ```
+
+#### Email dự phòng qua Gmail SMTP
+
+Mặc định (`EMAIL_PROVIDER=auto`) backend gửi email qua Brevo; nếu Brevo lỗi hoặc không phản hồi sau 5 giây và SMTP đã được cấu hình, email được gửi lại qua SMTP. Log khi chuyển: `Brevo lỗi, chuyển sang SMTP dự phòng: ...`. Khi gửi OTP thất bại ở cả hai kênh, API trả 503 kèm thông báo tiếng Việt (không dùng 502 vì Cloudflare thay nội dung phản hồi 502).
+
+Thiết lập một lần:
+
+1. Dùng một tài khoản Gmail riêng cho email hệ thống, bật Xác minh 2 bước, tạo App Password tại `https://myaccount.google.com/apppasswords`.
+2. Thêm vào `/var/www/koc-viet/back-end/.env` (sửa bằng editor trên server, không dán mật khẩu vào chat, ticket hay tài liệu):
+
+   ```bash
+   EMAIL_PROVIDER=auto
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=<địa chỉ gmail gửi>
+   SMTP_PASS=<app password 16 ký tự>
+   ```
+
+3. Khởi động lại để nạp biến mới: `pm2 restart koc-viet-api --update-env`.
+4. Thử gửi OTP đăng ký KOC bằng một email thật của nhóm, kiểm tra hộp thư (cả mục Spam).
+
+Khi Brevo sập kéo dài, có thể đặt `EMAIL_PROVIDER=smtp` để bỏ qua Brevo, tránh chờ 5 giây mỗi lần gửi; nhớ đổi lại `auto` khi Brevo ổn định. Gmail cá nhân giới hạn khoảng 500 email/ngày; vượt hạn mức Google sẽ tạm khóa gửi khoảng 24 giờ. Đổi mật khẩu Gmail sẽ thu hồi App Password, cần tạo lại.
 
 Khi callback thanh toán lỗi, kiểm tra thêm DNS, HTTPS, URL callback trong PayOS và thời gian hệ thống:
 
