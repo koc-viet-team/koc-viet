@@ -23,6 +23,7 @@
     "exceljs": "4.4.0",
     "express": "latest",
     "helmet": "latest",
+    "nodemailer": "^11.1.0",
     "pg": "latest",
     "web-push": "^3.6.7"
   },
@@ -31,6 +32,7 @@
     "@types/cors": "latest",
     "@types/express": "latest",
     "@types/node": "latest",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "latest",
     "@types/web-push": "^3.6.4",
     "tsx": "latest",
