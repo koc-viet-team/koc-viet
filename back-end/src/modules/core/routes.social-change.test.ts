@@ -119,6 +119,17 @@ test('social change requests preserve the live channel until an admin reviews th
       call('/api/admin/social-changes/review', 'admin', { ...pendingReview, action: 'reject', reason: 'Duplicate review' }),
     ]);
     assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 409]);
+    // Either review may win the race; only the winner's decision may be applied.
+    const approveWon = concurrent[0].status === 200;
+    if (!approveWon) {
+      assert.equal(request().status, 'rejected');
+      assert.deepEqual(JSON.parse(String(row().socials)), original);
+      assert.equal(row().followers, 25000);
+      assert.deepEqual(JSON.parse(String(row().categories)), ['Mỹ phẩm']);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM koc_prices WHERE koc_id='koc'").get()!.n, 1);
+      assert.equal((await call('/api/koc/profile', 'koc-user', profile('https://www.tiktok.com/@new', 30000, 1500000, ['Mỹ phẩm', 'Thời trang']))).status, 200);
+      assert.equal((await call('/api/admin/social-changes/review', 'admin', { ...pendingReview, request_id: request().id })).status, 200);
+    }
     assert.equal(row().followers, 150000);
     assert.equal(row().tier, 'Mid');
     assert.deepEqual(JSON.parse(String(row().categories)), ['Mỹ phẩm', 'Thời trang']); // updated to approved
@@ -130,7 +141,7 @@ test('social change requests preserve the live channel until an admin reviews th
     assert.equal(channel.verified, true);
     assert.equal(channel.verificationSource, 'manual_review');
     assert.equal((await call('/api/admin/social-changes', 'admin')).data.requests.length, 0);
-    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id='koc-user'").get()!.n, 2);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id='koc-user'").get()!.n, approveWon ? 2 : 3);
 
     const baseline = [...original, { platform: 'Instagram', handle: '@secondary', followers: 5000, verified: true }];
     const changes = [
