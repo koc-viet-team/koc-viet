@@ -1,7 +1,8 @@
 import { DeleteObjectsCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3'
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
+import type { IdentityImages } from './identityImages.js'
 
-type IdentityImages = { front: string; back: string; selfie: string }
+type IdentityKind = 'front' | 'back' | 'selfie'
 
 function config(env: Record<string, unknown>) {
   const region = String(env.AWS_REGION || '').trim()
@@ -36,12 +37,14 @@ export async function uploadKocIdentityImages(
   images: IdentityImages,
 ) {
   const isDev = (env.NODE_ENV || 'development') === 'development';
-  const keys: Record<keyof IdentityImages, string> = { front: '', back: '', selfie: '' }
+  const keys: Record<IdentityKind, string> = { front: '', back: '', selfie: '' }
+  // Ảnh chân dung là tùy chọn: chỉ lưu những ảnh KOC thực sự gửi.
+  const kinds = (Object.keys(keys) as IdentityKind[]).filter(kind => images[kind])
   try {
     const { bucket } = config(env)
     const s3 = client(env)
-    for (const kind of Object.keys(keys) as Array<keyof IdentityImages>) {
-      const image = decodeImage(images[kind])
+    for (const kind of kinds) {
+      const image = decodeImage(images[kind] as string)
       const key = `private/identity/${kocId}/${kind}-${crypto.randomUUID()}.${image.extension}`
       await s3.send(new PutObjectCommand({
         Bucket: bucket,
@@ -57,11 +60,9 @@ export async function uploadKocIdentityImages(
   } catch (error) {
     if (isDev) {
       console.warn('⚠️ [DEV] AWS S3 upload failed or dummy keys configured. Using local identity fallback:', (error as Error)?.message)
-      return {
-        front: `local/identity/${kocId}/front.jpg`,
-        back: `local/identity/${kocId}/back.jpg`,
-        selfie: `local/identity/${kocId}/selfie.jpg`,
-      }
+      const localKeys: Record<IdentityKind, string> = { front: '', back: '', selfie: '' }
+      for (const kind of kinds) localKeys[kind] = `local/identity/${kocId}/${kind}.jpg`
+      return localKeys
     }
     const { bucket } = config(env)
     const objects = Object.values(keys).filter(Boolean).map(Key => ({ Key }))
@@ -74,7 +75,7 @@ export async function uploadKocIdentityImages(
 
 export async function deleteKocIdentityImages(
   env: Record<string, unknown>,
-  keys: Partial<Record<keyof IdentityImages, string>>,
+  keys: Partial<Record<IdentityKind, string>>,
 ) {
   const objects = Object.values(keys).filter(Boolean).map(Key => ({ Key }))
   if (!objects.length) return

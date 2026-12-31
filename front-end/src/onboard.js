@@ -730,9 +730,12 @@ export async function renderOnboarding(el, options = {}) {
   }
 
   // ---------- Step 3: eKYC (chụp trực tiếp hoặc chọn ảnh) + Thông tin nhận thanh toán ----------
-  function fileRow(label, key, inputId) {
+  function fileRow(label, key, inputId, optional = false) {
     const facingMode = key === "selfie" ? "user" : "environment";
-    return `<div class="field" data-identity-photo="${key}"><label class="required-label" for="${inputId}">${label}</label>
+    const labelHtml = optional
+      ? `<label for="${inputId}">${label} <span class="muted" style="font-weight:400">(tùy chọn)</span></label>`
+      : `<label class="required-label" for="${inputId}">${label}</label>`;
+    return `<div class="field" data-identity-photo="${key}">${labelHtml}
       <div class="identity-photo-actions">
         <button type="button" class="btn ghost sm" id="${inputId}-cam-btn" aria-label="Chụp trực tiếp ${label}">Chụp trực tiếp</button>
         <button type="button" class="btn ghost sm" id="${inputId}-lib-btn" aria-label="Chọn ảnh ${label} từ thư viện">Chọn từ thư viện</button>
@@ -746,7 +749,7 @@ export async function renderOnboarding(el, options = {}) {
   }
   function renderStep3() {
     el.innerHTML = wrap(`
-      <p class="muted" style="margin-bottom:12px">Xác minh danh tính — nhập thông tin cá nhân, chụp hoặc tải ảnh hai mặt CCCD và ảnh chân dung.</p>
+      <p class="muted" style="margin-bottom:12px">Xác minh danh tính — nhập thông tin cá nhân, chụp hoặc tải ảnh hai mặt CCCD. Ảnh chân dung cầm CCCD không bắt buộc.</p>
       <div class="field"><label class="required-label">Ngày sinh</label><input type="date" id="o-dob" value="${esc(d.dob)}">
         <div class="err" id="o-dob-err" style="display:none"></div></div>
       <div class="field"><label class="required-label">Số CCCD</label><input id="o-cccd" value="${esc(d.cccd)}" placeholder="9-12 số">
@@ -759,7 +762,7 @@ export async function renderOnboarding(el, options = {}) {
         <div class="err" id="o-address-err" style="display:none"></div></div>
       ${fileRow("CCCD mặt trước", "front", "o-file-front")}
       ${fileRow("CCCD mặt sau", "back", "o-file-back")}
-      ${fileRow("Ảnh chân dung (cầm CCCD)", "selfie", "o-file-selfie")}
+      ${fileRow("Ảnh chân dung (cầm CCCD)", "selfie", "o-file-selfie", true)}
       <h3 style="margin-top:18px;font-size:14px">💳 Thông tin nhận thanh toán</h3>
       <p class="muted" style="font-size:12px;margin-bottom:10px">Dùng để nhận 95% phí booking cùng hoa hồng bán hàng sau khi đối soát.</p>
       <div class="field"><label class="required-label" for="o-bank-select-trigger">Ngân hàng</label>${bankPickerHtml("o-bank-select", cfg.payoutBanks, d.bankName, d.bankBin, "o-bank-name-err")}
@@ -909,12 +912,8 @@ export async function renderOnboarding(el, options = {}) {
       fieldErr("o-file-back-err", "Vui lòng chụp hoặc tải ảnh CCCD mặt sau");
       ok = false;
     }
-    if (!d.files.selfie) {
-      fieldErr("o-file-selfie-err", "Vui lòng chụp hoặc tải ảnh chân dung (cầm CCCD)");
-      ok = false;
-    }
-    if (!d.files.front || !d.files.back || !d.files.selfie) {
-      toast("Vui lòng chụp hoặc tải đủ ảnh hai mặt CCCD và ảnh chân dung", "err");
+    if (!d.files.front || !d.files.back) {
+      toast("Vui lòng chụp hoặc tải đủ ảnh hai mặt CCCD", "err");
     }
     if (!d.bankName.trim()) {
       fieldErr("o-bank-name-err", "Chọn ngân hàng nhận thanh toán");

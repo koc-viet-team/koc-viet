@@ -12,6 +12,7 @@ import { sendAccountReviewEmail, sendBookingCreatedEmail, sendPaymentSuccessEmai
 import { hashPassword, verifyPassword, passwordNeedsRehash, validatePassword, generateTempPassword } from './lib/password.js';
 import { signJwt, verifyJwt } from './lib/jwt.js';
 import { deleteKocIdentityImages, signedKocIdentityUrl, uploadKocIdentityImages } from './lib/s3Identity.js';
+import { parseIdentityImages } from './lib/identityImages.js';
 import {
   analyzeFollowerOcrEvidence,
   followerOcrFailureMessage,
@@ -2414,20 +2415,11 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
     if (dobError) return err(dobError);
     const kyc = await eKYC.verify(body.kyc || {});
     if (!kyc.ok) return err("Xác minh danh tính chưa thành công");
-    const kycFiles = body.kyc?.files || {};
-    const identityImage = (value) => {
-      const image = String(value || "");
-      return /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(image) && image.length <= 15_000_000
-        ? image
-        : "";
-    };
-    const identityImages = {
-      front: identityImage(kycFiles.frontPreview),
-      back: identityImage(kycFiles.backPreview),
-      selfie: identityImage(kycFiles.selfiePreview),
-    };
-    if (!identityImages.front || !identityImages.back || !identityImages.selfie)
+    // Bắt buộc hai mặt CCCD; ảnh chân dung (cầm CCCD) là tùy chọn.
+    const parsedIdentity = parseIdentityImages(body.kyc?.files);
+    if (!parsedIdentity.ok)
       return err("Ảnh xác minh không hợp lệ hoặc vượt quá dung lượng cho phép");
+    const identityImages = parsedIdentity.images;
 
     const followerProofToken = String(
       body.followerVerificationToken || "",
@@ -2662,7 +2654,7 @@ p{color:#64748b;font-size:14px;margin:0 0 16px;line-height:1.5}
       identityObjectKeys.selfie?.startsWith('local/') ? (identityImages.selfie || '') : '',
       identityObjectKeys.front,
       identityObjectKeys.back,
-      identityObjectKeys.selfie,
+      identityObjectKeys.selfie || null,
       now(),
       now(),
     );
