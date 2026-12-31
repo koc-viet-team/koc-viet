@@ -1073,20 +1073,21 @@ async function kocDetail(k, listEl = null) {
       <div class="between"><span>Chủ TK</span><b>${esc(k.bank_owner || "—")}</b></div>
     </div>
     <h3>Xác minh danh tính</h3><div class="row" style="margin:8px 0;align-items:stretch">${[
-      ["Mặt trước CCCD", k.kyc_front_image],
-      ["Mặt sau CCCD", k.kyc_back_image],
-      ["Ảnh chân dung", k.kyc_selfie_image],
+      ["Mặt trước CCCD", k.kyc_front_image, "Chưa lưu ảnh"],
+      ["Mặt sau CCCD", k.kyc_back_image, "Chưa lưu ảnh"],
+      // Ảnh chân dung là tùy chọn khi đăng ký.
+      ["Ảnh chân dung", k.kyc_selfie_image, "Không cung cấp"],
     ]
       .map(
         (
-          [label, image],
+          [label, image, missingLabel],
           index,
         ) => `<div class="tint-box" style="text-align:center;flex:1;padding:8px;min-width:0">${
           image
             ? `<button type="button" data-kyc-image="${index}" style="display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in"><img src="${esc(image)}" alt="${label}" style="display:block;width:100%;height:120px;object-fit:cover;border-radius:8px"></button>`
             : `<div style="height:120px;display:grid;place-items:center;border-radius:8px;background:rgba(255,255,255,.55)">📷</div>`
         }
-      <div style="font-size:11px;margin-top:6px">${label}</div><span class="chip ${image ? "g" : "w"}" style="margin-top:4px">${image ? "Đạt" : "Chưa lưu ảnh"}</span></div>`,
+      <div style="font-size:11px;margin-top:6px">${label}</div><span class="chip ${image ? "g" : "w"}" style="margin-top:4px">${image ? "Đạt" : missingLabel}</span></div>`,
       )
       .join("")}</div>
     <div class="row">
